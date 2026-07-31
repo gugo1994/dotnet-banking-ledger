@@ -23,13 +23,14 @@ executed**, not merely written.
 | **Account + Ledger domain** — `BankAccount`, `JournalEntry`, `LedgerLine`, `Hold`, `FinancialTransaction`, state machine, `TransactionPosting` | ✅ complete, 51 unit tests |
 | **Building blocks** — EventContracts, Kafka producer/consumer, Outbox, Inbox, Idempotency, Observability, ProblemDetails, auth | ✅ complete |
 | **AccountLedgerService** — Application handlers, EF Core mappings, 2 migrations, repositories, controllers, reconciliation | ✅ **complete and verified running** |
+| **NotificationService** — 6 Kafka consumers, inbox dedup, preferences, quiet hours, templates, 3 channels, retry/DLQ, outbox | ✅ **complete and verified running** |
 | **PostgreSQL schema** — 10 tables, partial + composite indexes, CHECK constraints, immutability triggers | ✅ applied to a real database |
 | **Outbox → Kafka** | ✅ verified: events published with partition/offset recorded |
 | **Idempotency** | ✅ verified: replay returns stored response, no second ledger effect |
 | **Concurrency** | ✅ verified: 10 parallel withdrawals against 700.00 → exactly 7 succeed, balance 0.00 |
 | **Tests** | ✅ **98 passing** — 81 unit, 9 architecture, 8 integration (real PostgreSQL via Testcontainers) |
 | **IdentityService** | ⚠️ **project scaffolded, not implemented.** Auth is enforced end to end via JWT bearer + permission policies; tokens are minted for local testing by `scripts/dev-token.py`. |
-| **CustomerService / NotificationService / AuditService** | ⚠️ **projects scaffolded, not implemented.** Their event contracts, topics, DLQs and the ledger-side consumer exist. |
+| **CustomerService / AuditService** | ⚠️ **projects scaffolded, not implemented.** Their event contracts, topics, DLQs and the ledger-side consumer exist. |
 | **ApiGateway (YARP)** | ⚠️ scaffolded, not implemented |
 | **Docker Compose full stack** | ⚠️ infrastructure (Postgres, Kafka, topics, OTel/Jaeger/Prometheus profiles) verified up; service images not yet built |
 
@@ -68,11 +69,21 @@ dotnet run --project src/AccountLedgerService/AccountLedgerService.Api
 
 # 5. the full demo flow (opens accounts, deposits, transfers, withdraws, replays, reconciles)
 ./scripts/demo.sh
+
+# --- or run both services at once (ledger :8083 + notification :8084) ---
+./scripts/run-local.sh          # start;  ./scripts/run-local.sh stop  to stop
+dotnet test tests/EndToEndTests # cross-service flow; skips cleanly if they are not running
 ```
 
-- API reference (Scalar): <http://localhost:8083/scalar/v1>
-- OpenAPI document: <http://localhost:8083/openapi/v1.json>
-- Health: `/health/live`, `/health/ready`
+Everything also runs in containers:
+
+```bash
+docker compose up -d --build account-ledger-service notification-service
+```
+
+- Ledger API reference (Scalar): <http://localhost:8083/scalar/v1>
+- Notification API reference: <http://localhost:8084/scalar/v1>
+- Health on both: `/health/live`, `/health/ready`
 
 > The host Postgres port is **55432**, not 5432, because 5432 is commonly already bound. Change
 > `POSTGRES_PORT` in `.env` if you prefer.
@@ -106,6 +117,21 @@ concurrency: 10 parallel withdrawals of 100.00 against 700.00
   7 x 201, 3 x 422, final balance 0.0
 ```
 
+And, across the service boundary (`dotnet test tests/EndToEndTests` with both services up):
+
+```
+DepositCompleted    Email  Sent  -> d***r@bank.local
+  600.00 USD was credited to your account ****************0019. Your available balance is now 600.00 USD.
+TransferSent        Sms    Sent  -> +374*****888
+  Sent 175.00 USD to ****************0020. Bal 425.00 USD.
+TransferReceived    Email  Sent  -> d***r@bank.local
+  175.00 USD arrived in ****************0020 from ****************0019. ...
+
+transient provider failure -> retried 4x with 2s/4s/8s backoff, then Failed
+permanent provider failure -> Failed on attempt 1, never retried
+duplicate Kafka delivery   -> inbox skips it; one notification, not two
+```
+
 ---
 
 ## Repository layout
@@ -120,16 +146,16 @@ src/
     Banking.Persistence      outbox, inbox, idempotency, retry policy, EF messaging schema
     Banking.AspNetCore       ProblemDetails handler, Idempotency filter, auth, validation, health
   AccountLedgerService/      Domain | Application | Infrastructure | Api      <- fully implemented
+  NotificationService/       Domain | Application | Infrastructure | Api      <- fully implemented
   IdentityService/           Domain | Application | Infrastructure | Api      <- scaffolded
   CustomerService/           Domain | Application | Infrastructure | Api      <- scaffolded
-  NotificationService/       Domain | Application | Infrastructure | Api      <- scaffolded
   AuditService/              Domain | Application | Infrastructure | Api      <- scaffolded
   ApiGateway/Banking.ApiGateway                                               <- scaffolded
 tests/
-  UnitTests            81 tests  domain rules, Money arithmetic, state machine
-  ArchitectureTests     9 tests  dependency direction enforced by reflection
-  IntegrationTests      8 tests  real PostgreSQL: locking, triggers, races, inbox
-  EndToEndTests                  scaffolded
+  UnitTests           124 tests  domain rules, Money, state machines, preferences, templates
+  ArchitectureTests    11 tests  dependency direction enforced by reflection
+  IntegrationTests     16 tests  real PostgreSQL: locking, triggers, races, inbox, retry
+  EndToEndTests         1 test   ledger HTTP -> Kafka -> notification, across both services
 docs/                            architecture, ledger, concurrency, outbox, failures, ADRs
 scripts/                         postgres-init.sql, kafka-init.sh, dev-token.py, demo.sh
 ```
@@ -147,6 +173,8 @@ Dependency direction is **enforced by tests**, not by convention:
 | [09-concurrency.md](docs/09-concurrency.md) | The lost-update race, `FOR UPDATE`, lock ordering, `xmin`, retry policy, indexes, keyset pagination |
 | [08-outbox-inbox.md](docs/08-outbox-inbox.md) | Why dual writes are unsafe, `SKIP LOCKED` claiming, why exactly-once does not exist here |
 | [13-failure-scenarios.md](docs/13-failure-scenarios.md) | Real bugs found while building this, and every designed-for failure mode |
+| [16-notifications.md](docs/16-notifications.md) | Notification service: events, preferences, quiet hours, channels, retry, masking |
+| [22-walkthrough-withdrawal-to-notification.md](docs/22-walkthrough-withdrawal-to-notification.md) | **The full cross-service execution path**, stage by stage |
 | [docs/adr/](docs/adr/) | Architecture Decision Records |
 | [docs/STATUS.md](docs/STATUS.md) | What is built, what is not, and how to continue |
 
@@ -167,6 +195,11 @@ Dependency direction is **enforced by tests**, not by convention:
 - **No generic repository.** `IAccountRepository.GetForUpdateAsync` names its locking semantics,
   because that is the most safety-critical behaviour in the service.
 - **Idempotency is a database unique index**, not application logic.
+- **Notifications are planned inside the consumer transaction and delivered outside it.** Holding a
+  database transaction open across a call to an SMS gateway is how a slow provider becomes a
+  database incident. ([docs/16](docs/16-notifications.md))
+- **Contact details never travel on Kafka.** Events carry masked forms only; the real address lives
+  in one table in one service and is set through the authenticated API.
 - **Warnings are errors.** A transitive CVE in `Microsoft.OpenApi` failed the restore during
   development and was fixed by pinning the patched version, not by suppressing the audit.
 

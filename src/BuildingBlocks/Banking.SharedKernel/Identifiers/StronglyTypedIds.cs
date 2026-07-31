@@ -79,6 +79,17 @@ public readonly record struct HoldId(Guid Value) : IStronglyTypedId
     public static HoldId Parse(string value) => new(Guid.Parse(value, CultureInfo.InvariantCulture));
 }
 
+public readonly record struct NotificationId(Guid Value) : IStronglyTypedId
+{
+    public static NotificationId New() => new(Guid.CreateVersion7());
+
+    public bool IsEmpty => Value == Guid.Empty;
+
+    public override string ToString() => Value.ToString("D", CultureInfo.InvariantCulture);
+
+    public static NotificationId Parse(string value) => new(Guid.Parse(value, CultureInfo.InvariantCulture));
+}
+
 public readonly record struct UserId(Guid Value) : IStronglyTypedId
 {
     public static UserId New() => new(Guid.CreateVersion7());

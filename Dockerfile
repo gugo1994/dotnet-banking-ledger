@@ -16,7 +16,7 @@ WORKDIR /src
 
 # Copy the build/version policy first: these files change rarely, so the restore
 # layer below stays cached across normal source edits.
-COPY global.json Directory.Build.props Directory.Packages.props ./
+COPY global.json Directory.Build.props Directory.Packages.props .editorconfig ./
 COPY src/ src/
 
 RUN dotnet restore "src/${SERVICE_DIR}/${SERVICE_NAME}/${SERVICE_NAME}.csproj"

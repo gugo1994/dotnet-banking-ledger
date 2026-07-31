@@ -8,10 +8,11 @@ written.
 | Area | Evidence |
 |---|---|
 | Solution builds clean | 31 projects, `TreatWarningsAsErrors=true`, 0 warnings |
-| Unit tests | 81 passing — Money arithmetic, ledger balancing, account rules, holds, transaction state machine |
-| Architecture tests | 9 passing — layer dependencies enforced by reflection over assembly references |
-| Integration tests | 8 passing against **real PostgreSQL** (Testcontainers) |
-| Migrations | 2 migrations applied to a live database; 10 tables, sequence, partial indexes, CHECK constraints, immutability triggers |
+| Unit tests | 124 passing — Money arithmetic, ledger balancing, account rules, holds, transaction state machine, notification preferences, quiet hours, templates, notification lifecycle, planner |
+| Architecture tests | 11 passing — layer dependencies enforced by reflection over assembly references |
+| Integration tests | 16 passing against **real PostgreSQL** (Testcontainers) |
+| End-to-end test | 1 passing against both running services — ledger HTTP → outbox → Kafka → notification consumer → inbox → delivery → stored record |
+| Migrations | 3 migrations applied to live databases; ledger 10 tables + notification 5 tables, sequence, partial indexes, CHECK constraints, immutability triggers |
 | Ledger service | Runs; `/health/ready` reports Postgres + Kafka healthy |
 | Full banking flow | `./scripts/demo.sh` — open ×2, deposit, transfer, withdraw, balances correct |
 | Double entry | Every journal entry balances (verified by SQL over the live database) |
@@ -21,6 +22,10 @@ written.
 | Outbox → Kafka | Events published with broker partition/offset recorded on the row |
 | Ledger immutability | Direct `UPDATE`/`DELETE` from `psql` rejected by trigger |
 | Docker infrastructure | Postgres 17 + Kafka 4.1 (KRaft) up; 23 topics created; 5 databases with isolated roles |
+| Notification pipeline | ✅ verified live: deposit + withdrawal through the ledger API produced 9 delivered notifications across 3 channels for 2 customers |
+| Notification retry | ✅ verified live: transient failure retried 4× with 2s/4s/8s backoff then `Failed`; permanent failure gave up on attempt 1; valid address sent first time |
+| Notification masking | ✅ verified: bodies contain `****************0015`, API returns `a***e@bank.local` / `+374*****456`, Kafka payloads carry only masked recipients |
+| Notification outbox | ✅ verified: `bank.notification.sent.v1` / `.failed.v1` published with partition/offset, `causationId` chained to the ledger event |
 | Dependency CVE | `Microsoft.OpenApi` 2.0.0 advisory failed the restore and was fixed by pinning 2.7.5 |
 
 ## Implemented in full
@@ -38,28 +43,57 @@ written.
 - **`AccountLedgerService`** — all four layers. 8 use-case handlers, query service, 3 repositories,
   unit of work, domain event dispatcher, idempotency store, reconciliation service + worker,
   customer-projection consumer, 5 controllers, 2 migrations.
+- **`NotificationService`** — all four layers. 2 aggregates (`Notification`,
+  `NotificationPreferences`), quiet-hours value object, multi-language template renderer,
+  6 Kafka consumers with inbox deduplication, planner, delivery service with transient/permanent
+  failure classification and exponential backoff, 3 simulated channel senders behind
+  `INotificationSender`, outbox publication of `notification.sent`/`notification.failed`,
+  2 controllers, 1 migration. Verified live end to end (see below).
 
 ## Not implemented
 
 These projects exist, compile, and have their contracts/topics defined, but contain only a
-placeholder `Program.cs`:
+placeholder `Program.cs`. NotificationService is no longer among them — it is fully implemented.
 
 | Service | What exists | What is missing |
 |---|---|---|
 | **IdentityService** | JWT validation, permission policies and `ICurrentUser` are complete and enforced on every endpoint. `scripts/dev-token.py` mints tokens for local use. | The issuing side: register/login/refresh/logout endpoints, password hashing, refresh-token rotation and revocation, user/role storage. |
 | **CustomerService** | `CustomerCreated`/`CustomerUpdated` contracts and topics; the ledger's consumer for them is implemented and tested. | The service itself: customer aggregate, CRUD endpoints, outbox publication. |
-| **NotificationService** | Topics, DLQ, `INotificationSender` design in the docs. | Domain, preferences, channel senders, template rendering, consumers. |
 | **AuditService** | Topics, DLQ. | Immutable audit store, consumers, read-only query endpoints. |
 | **ApiGateway** | YARP referenced, compose entry present. | Route configuration, auth forwarding, rate limiting. |
-| **EndToEndTests** | Project scaffolded. | Cross-service scenarios (blocked on the services above). |
+| **EndToEndTests** | Ledger → Kafka → NotificationService flow implemented and passing. | Scenarios needing identity, customer or audit (registration, login, audit assertions). |
 
 Documentation delivered: `05-double-entry-ledger`, `08-outbox-inbox`, `09-concurrency`,
-`13-failure-scenarios`, 8 ADRs, this file, and the README. The remaining numbered documents from
-the original plan (`01`–`04`, `06`, `07`, `10`–`12`, `14`, `15`) are not written.
+`13-failure-scenarios`, `16-notifications`, `22-walkthrough-withdrawal-to-notification`, 8 ADRs,
+this file, and the README. The remaining numbered documents from the original plan (`01`–`04`,
+`06`, `07`, `10`–`12`, `14`, `15`) are not written.
+
+## Known defect (not fixed, out of scope)
+
+**`TransactionRepository.ListForAccountAsync` in AccountLedgerService cannot serve page two.**
+The keyset filter is written as
+`t.CreatedAtUtc == cursor.CreatedAtUtc && t.Id.Value.CompareTo(cursor.Id) < 0`, and EF Core cannot
+translate `.Value.CompareTo(...)` on a value-converted id — the query throws
+`InvalidOperationException` at execution time. Page one works, so the endpoint looks healthy until
+a client follows `nextCursor`.
+
+Found while building the identical query for notifications, which hit the same wall. The fix is the
+one now used in `NotificationRepository.ListForCustomerAsync`: a PostgreSQL row-value comparison via
+`FromSql`,
+
+```sql
+WHERE customer_id = {id} AND (created_at_utc, id) < ({ts}, {cursorId})
+ORDER BY created_at_utc DESC, id DESC
+```
+
+Left untouched because the brief was explicit about not modifying the verified ledger service.
+It needs the fix plus a regression test that actually requests a second page — the existing ledger
+integration tests only ever request page one, which is why it was never caught.
 
 ## How to continue
 
-The four remaining services follow a template that `AccountLedgerService` establishes completely.
+The three remaining services follow a template that `AccountLedgerService` and
+`NotificationService` establish completely.
 For each one:
 
 1. **Domain** — aggregate + value objects + domain events. No EF, no Kafka. Unit test it first.

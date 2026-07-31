@@ -78,6 +78,14 @@ public sealed class LayerDependencyTests
                 references.Any(r => r.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal)),
                 $"{service}.Application must not reference EF Core");
             Assert.DoesNotContain("Banking.AspNetCore", references);
+
+            // Nor the TRANSPORT. Application layers implement IIntegrationEventHandler<T>, which
+            // lives in Banking.EventContracts precisely so a use case never has to reference
+            // Confluent.Kafka. Infrastructure owns the consumer host.
+            Assert.DoesNotContain("Banking.Kafka", references);
+            Assert.False(
+                references.Any(r => r.StartsWith("Confluent.Kafka", StringComparison.Ordinal)),
+                $"{service}.Application must not reference the Kafka client");
         }
     }
 
@@ -202,6 +210,52 @@ public sealed class DesignRuleTests
                     $"{type.Name}.{property.Name} exposes a public setter on financial state");
             }
         }
+    }
+
+    [Fact]
+    public void Notification_api_responses_never_expose_an_unmasked_recipient()
+    {
+        // The delivery address is the one piece of PII this service holds. The response records
+        // are shaped so the API physically cannot return it, rather than relying on every future
+        // endpoint author to remember to mask.
+        var responses = TypesIn("NotificationService.Application")
+            .Where(t => t.Name.EndsWith("Response", StringComparison.Ordinal))
+            .ToArray();
+
+        Assert.NotEmpty(responses);
+
+        foreach (var response in responses)
+        {
+            foreach (var property in response.GetProperties())
+            {
+                var name = property.Name;
+                var looksUnmasked =
+                    (name.Contains("Recipient", StringComparison.Ordinal)
+                     || name.Contains("Email", StringComparison.Ordinal)
+                     || name.Contains("Phone", StringComparison.Ordinal))
+                    && !name.EndsWith("Masked", StringComparison.Ordinal);
+
+                Assert.False(looksUnmasked,
+                    $"{response.Name}.{name} looks like an unmasked contact detail");
+            }
+        }
+    }
+
+    [Fact]
+    public void Every_notification_sender_is_registered_against_the_interface_not_a_base_class()
+    {
+        // Composition check: the delivery service depends on IEnumerable<INotificationSender>, so
+        // each channel must implement the interface. A sender reachable only through the shared
+        // base class would never be routed to.
+        var senderInterface = Assembly.Load("NotificationService.Application")
+            .GetType("NotificationService.Application.Sending.INotificationSender")!;
+
+        var senders = Assembly.Load("NotificationService.Infrastructure").GetTypes()
+            .Where(t => t is { IsAbstract: false, IsPublic: true } && senderInterface.IsAssignableFrom(t))
+            .ToArray();
+
+        Assert.Equal(3, senders.Length);   // Email, SMS, Push
+        Assert.All(senders, s => Assert.Contains(senderInterface, s.GetInterfaces()));
     }
 
     private static bool IsInitOnly(PropertyInfo property) =>

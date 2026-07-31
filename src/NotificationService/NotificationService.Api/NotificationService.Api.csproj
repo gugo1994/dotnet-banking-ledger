@@ -4,6 +4,14 @@
     <UserSecretsId>banking-NotificationService</UserSecretsId>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Design-time only: required by `dotnet ef migrations`. PrivateAssets keeps it out of the
+         published output so the runtime image does not ship the tooling. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../NotificationService.Infrastructure/NotificationService.Infrastructure.csproj" />
     <ProjectReference Include="../../BuildingBlocks/Banking.AspNetCore/Banking.AspNetCore.csproj" />
   </ItemGroup>

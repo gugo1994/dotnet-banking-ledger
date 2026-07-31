@@ -2,6 +2,7 @@ bin/
 obj/
 .vs/
 .vscode/
+.claude/
 *.user
 *.suo
 artifacts/
