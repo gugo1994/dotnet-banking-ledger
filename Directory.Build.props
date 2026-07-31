@@ -1,0 +1,62 @@
+<Project>
+
+  <!--
+    Central build settings for every project in the solution.
+    MSBuild imports the nearest Directory.Build.props walking up from each .csproj,
+    so this file is the single place where language/compiler policy lives.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+
+    <!-- Nullable reference types are ON everywhere: the compiler tracks null-flow and
+         warns on possible null dereference. Combined with warnings-as-errors this makes
+         "object reference not set" bugs a build failure instead of a 3am page. -->
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <!-- Treat warnings as errors: a banking codebase should not accumulate warning debt. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarningLevel>9999</WarningLevel>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
+
+    <!-- Deterministic, reproducible output. -->
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <InvariantGlobalization>false</InvariantGlobalization>
+
+    <!-- Central Package Management: versions live in Directory.Packages.props only. -->
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+
+    <!-- .NET 10's OpenAPI XML-comment source generator emits C# interceptors, which must be
+         opted into by namespace. Without this the generated file fails to compile. -->
+    <InterceptorsNamespaces>$(InterceptorsNamespaces);Microsoft.AspNetCore.OpenApi.Generated</InterceptorsNamespaces>
+
+    <RootNamespace>$(MSBuildProjectName)</RootNamespace>
+    <AssemblyName>$(MSBuildProjectName)</AssemblyName>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(MSBuildProjectName)' != ''">
+    <!-- CA1848 (LoggerMessage delegates) and CA2007 (ConfigureAwait) are deliberately
+         not enforced: ASP.NET Core has no synchronization context, so ConfigureAwait(false)
+         adds noise, and readable ILogger calls beat micro-optimised source generators
+         in a teaching repository. Every other analyzer warning is an error. -->
+    <!-- CA1711 fires on IIntegrationEventHandler: the "EventHandler" suffix is reserved by the
+         rule for delegates. IIntegrationEventHandler<T> is the established name for this pattern
+         across the DDD/messaging literature, and renaming it would make the code harder to
+         recognise, not safer.
+         CA1873 flags any non-constant logging argument as "possibly expensive". The remaining
+         hits in this repository are struct property reads (offset.Value, partition.Value) that
+         cost nothing; the genuinely expensive ones (string.Join over a partition list) are
+         guarded with ILogger.IsEnabled by hand. -->
+    <NoWarn>$(NoWarn);CA1848;CA2007;CA1032;CA1062;CA1051;CA1724;CA1716;CA1711;CA1873</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="System.Threading" />
+    <Using Include="System.Threading.Tasks" />
+  </ItemGroup>
+
+</Project>

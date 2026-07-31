@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- API: controllers, composition root (Program.cs), HTTP concerns only. -->
+  <PropertyGroup>
+    <UserSecretsId>banking-CustomerService</UserSecretsId>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../CustomerService.Infrastructure/CustomerService.Infrastructure.csproj" />
+    <ProjectReference Include="../../BuildingBlocks/Banking.AspNetCore/Banking.AspNetCore.csproj" />
+  </ItemGroup>
+</Project>

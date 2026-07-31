@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- APPLICATION: use cases (commands/queries + handlers), port interfaces implemented
+       by Infrastructure, DTO contracts. Knows the domain and the event contracts,
+       never the database or the transport. -->
+  <ItemGroup>
+    <PackageReference Include="FluentValidation" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AuditService.Domain/AuditService.Domain.csproj" />
+    <ProjectReference Include="../../BuildingBlocks/Banking.EventContracts/Banking.EventContracts.csproj" />
+  </ItemGroup>
+</Project>

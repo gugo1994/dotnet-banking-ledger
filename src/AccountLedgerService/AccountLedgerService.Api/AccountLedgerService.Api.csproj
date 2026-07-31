@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- API: controllers, composition root (Program.cs), HTTP concerns only. -->
+  <PropertyGroup>
+    <UserSecretsId>banking-AccountLedgerService</UserSecretsId>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Design-time only: required by `dotnet ef migrations`. PrivateAssets keeps it out of
+         the published output so the runtime image does not ship the design-time tooling. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AccountLedgerService.Infrastructure/AccountLedgerService.Infrastructure.csproj" />
+    <ProjectReference Include="../../BuildingBlocks/Banking.AspNetCore/Banking.AspNetCore.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,18 @@
+<Project>
+  <!-- Inherit everything from the repository root, then relax the few rules that only
+       make sense for production code. MSBuild stops at the first Directory.Build.props it
+       finds, so the explicit Import is required. -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+
+    <!-- CA1707: underscores in member names. Deliberately violated: `Withdrawal_is_rejected_when
+         _funds_are_insufficient` is the single most valuable piece of documentation a test has,
+         and PascalCase destroys it.
+         CA1861: constant arrays as arguments - noise in [InlineData]-style test setup.
+         xUnit1051: CancellationToken on test methods - not useful for these synchronous domain tests. -->
+    <NoWarn>$(NoWarn);CA1707;CA1861;CA5394;xUnit1051</NoWarn>
+  </PropertyGroup>
+</Project>

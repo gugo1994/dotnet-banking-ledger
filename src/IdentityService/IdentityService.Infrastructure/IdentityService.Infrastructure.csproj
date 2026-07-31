@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- INFRASTRUCTURE: EF Core DbContext + mappings + migrations, Kafka wiring,
+       adapters implementing the Application's port interfaces. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../IdentityService.Application/IdentityService.Application.csproj" />
+    <ProjectReference Include="../../BuildingBlocks/Banking.Persistence/Banking.Persistence.csproj" />
+    <ProjectReference Include="../../BuildingBlocks/Banking.Kafka/Banking.Kafka.csproj" />
+  </ItemGroup>
+</Project>

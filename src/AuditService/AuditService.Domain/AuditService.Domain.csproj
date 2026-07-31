@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- DOMAIN: entities, value objects, domain services, domain exceptions.
+       Depends only on Banking.SharedKernel. No EF Core, no Kafka, no ASP.NET Core.
+       This is the innermost circle of Clean Architecture. -->
+  <ItemGroup>
+    <ProjectReference Include="../../BuildingBlocks/Banking.SharedKernel/Banking.SharedKernel.csproj" />
+  </ItemGroup>
+</Project>

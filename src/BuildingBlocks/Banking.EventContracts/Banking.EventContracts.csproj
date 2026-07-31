@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The published integration-event contracts (the "wire format").
+       Intentionally does NOT reference Banking.SharedKernel: contracts must be expressible
+       with primitives so that a consumer written in any language/version can deserialise
+       them, and so that refactoring the domain never silently changes the wire format.
+       Enforced by ArchitectureTests.EventContractTests. -->
+</Project>

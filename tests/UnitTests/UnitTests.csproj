@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/BuildingBlocks/Banking.SharedKernel/Banking.SharedKernel.csproj" />
+    <ProjectReference Include="../../src/BuildingBlocks/Banking.EventContracts/Banking.EventContracts.csproj" />
+    <ProjectReference Include="../../src/AccountLedgerService/AccountLedgerService.Application/AccountLedgerService.Application.csproj" />
+    <ProjectReference Include="../../src/IdentityService/IdentityService.Application/IdentityService.Application.csproj" />
+    <ProjectReference Include="../../src/CustomerService/CustomerService.Application/CustomerService.Application.csproj" />
+    <ProjectReference Include="../../src/NotificationService/NotificationService.Application/NotificationService.Application.csproj" />
+    <ProjectReference Include="../../src/AuditService/AuditService.Application/AuditService.Application.csproj" />
+  </ItemGroup>
+</Project>

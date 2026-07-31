@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Pure domain primitives: Money, strongly typed ids, base entity types, domain
+       exceptions. Deliberately has ZERO package references so the domain layer of every
+       service can depend on it without inheriting an infrastructure concern. -->
+</Project>
