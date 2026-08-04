@@ -179,7 +179,7 @@ Dependency direction is **enforced by tests**, not by convention:
 | [22-walkthrough-withdrawal-to-notification.md](docs/22-walkthrough-withdrawal-to-notification.md) | **The full cross-service execution path**, stage by stage |
 | [docs/adr/](docs/adr/) | Architecture Decision Records |
 | [api/](api/) | OpenAPI exports, `.http` files, Postman collection, runnable curl walkthrough |
-| [docs/STATUS.md](docs/STATUS.md) | What is built, what is not, known defects, and how to continue |
+| [docs/STATUS.md](docs/STATUS.md) | What is built, what is not, defects found and fixed, and how to continue |
 
 ---
 

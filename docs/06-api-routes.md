@@ -46,11 +46,15 @@ A token with `money:withdraw` still gets **403** withdrawing from somebody else'
 
 ### Idempotency
 
-**Every state-changing financial route requires `Idempotency-Key`.** Omitting it is `400
-validation_failed` with `errors: { "Idempotency-Key": ["The idempotencyKey field is required."] }`
-— MVC model binding rejects the missing header before `IdempotencyFilter` runs, so the filter's
-friendlier `missing_idempotency_key` message is currently unreachable (see
-[STATUS.md](STATUS.md#known-defects-not-fixed)).
+**Every state-changing financial route requires `Idempotency-Key`.** Omitting it is
+`400 missing_idempotency_key`:
+
+> State-changing financial endpoints require an 'Idempotency-Key' header containing a
+> client-generated unique value (a UUID is ideal).
+
+The header binds as optional so that `IdempotencyFilter` — not MVC model binding — owns the rule
+and can return that explanation. An OpenAPI transformer marks it `required: true` in the published
+document, so the contract still matches what the server enforces.
 
 | Situation | Result |
 |---|---|
@@ -98,7 +102,7 @@ Mapping is by exception **category**, so a new domain error needs no web-layer c
 | `NotFoundException` | 404 | `account_not_found`, `transaction_not_found` |
 | `ConflictException` | 409 | `account_not_operational`, `idempotency_key_reuse`, `concurrency_conflict` |
 | `BusinessRuleViolationException` | 422 | `insufficient_funds`, `currency_mismatch`, `same_account_transfer` |
-| `InputValidationException` | 400 | `invalid_money`, `unsupported_currency` |
+| `InputValidationException` | 400 | `invalid_money`, `unsupported_currency`, `missing_idempotency_key` |
 | FluentValidation (boundary) | 400 | `validation_failed`, with a per-field `errors` map |
 | `ForbiddenOperationException` | 403 | `not_account_owner` |
 
@@ -117,7 +121,8 @@ browsed sequentially. Max `pageSize` is 200. Do not parse the cursor; the sort k
 `amount` is a JSON number with at most the currency's minor-unit precision (2 for USD, 0 for JPY,
 3 for KWD). `10.005` in USD is **rejected**, not silently rounded (`400 invalid_money`).
 `currency` is an ISO-4217 code; an unsupported one is caught at the boundary as
-`400 validation_failed`.
+`400 validation_failed` with `errors: { "Currency": ["'XYZ' is not a supported ISO-4217 currency
+code."] }`.
 
 ---
 

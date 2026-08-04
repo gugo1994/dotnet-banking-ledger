@@ -152,6 +152,68 @@ public sealed class LedgerToNotificationFlowTests
         }
     }
 
+    [Fact]
+    public async Task A_financial_request_without_an_idempotency_key_is_told_why()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        Assert.SkipUnless(
+            await IsUpAsync(LedgerBaseUrl, cancellationToken),
+            "Requires the ledger service on 8083. Start it with ./scripts/run-local.sh.");
+
+        // REGRESSION. Controllers used to bind the header as a required `string`, so MVC model
+        // binding rejected a missing header with a generic "The idempotencyKey field is required"
+        // BEFORE IdempotencyFilter ran - making the filter's actual explanation dead code.
+        // The binding is now `string?` so the filter owns the rule and this message is reachable.
+        var customerId = Guid.NewGuid();
+        using var ledger = new HttpClient { BaseAddress = new Uri(LedgerBaseUrl) };
+        ledger.DefaultRequestHeaders.Authorization = new("Bearer", DevToken.Mint(customerId));
+
+        using var content = JsonContent.Create(new { amount = 10.00m, currency = "USD" }, options: Json);
+        var response = await ledger.PostAsync(
+            new Uri($"/api/v1/accounts/{Guid.NewGuid()}/deposits", UriKind.Relative), content, cancellationToken);
+
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+
+        var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken)).RootElement;
+        Assert.Equal("missing_idempotency_key", problem.GetProperty("errorCode").GetString());
+
+        // The point of the fix: the message explains what the header is FOR.
+        var detail = problem.GetProperty("detail").GetString()!;
+        Assert.Contains("Idempotency-Key", detail, StringComparison.Ordinal);
+        Assert.Contains("UUID", detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_openapi_document_reports_the_idempotency_header_as_required()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        Assert.SkipUnless(
+            await IsUpAsync(LedgerBaseUrl, cancellationToken),
+            "Requires the ledger service on 8083. Start it with ./scripts/run-local.sh.");
+
+        // The binding is optional so the filter can own the rule; without the OpenAPI transformer
+        // the published contract would advertise the header as optional, which is the opposite of
+        // what the server enforces.
+        using var client = new HttpClient { BaseAddress = new Uri(LedgerBaseUrl) };
+        var document = await client.GetFromJsonAsync<JsonElement>(
+            "/openapi/v1.json", Json, cancellationToken);
+
+        var parameters = document
+            .GetProperty("paths")
+            .GetProperty("/api/v1/accounts/{accountId}/withdrawals")
+            .GetProperty("post")
+            .GetProperty("parameters")
+            .EnumerateArray()
+            .ToList();
+
+        var header = Assert.Single(parameters, p =>
+            p.GetProperty("name").GetString() == "Idempotency-Key");
+
+        Assert.True(header.GetProperty("required").GetBoolean());
+    }
+
     private static async Task<JsonElement> PostAsync(
         HttpClient client, string path, object body, CancellationToken cancellationToken)
     {

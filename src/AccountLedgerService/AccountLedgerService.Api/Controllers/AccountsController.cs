@@ -47,7 +47,7 @@ public sealed class AccountsController(
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<AccountResponse>> OpenAsync(
         [FromBody] OpenAccountRequest request,
-        [FromHeader(Name = IdempotencyFilter.HeaderName)] string idempotencyKey,
+        [FromHeader(Name = IdempotencyFilter.HeaderName)] string? idempotencyKey,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -59,7 +59,7 @@ public sealed class AccountsController(
                 request.OverdraftLimit,
                 request.LowBalanceThreshold,
                 request.ActivateImmediately,
-                idempotencyKey,
+                idempotencyKey!,
                 correlation.CorrelationId),
             cancellationToken);
 

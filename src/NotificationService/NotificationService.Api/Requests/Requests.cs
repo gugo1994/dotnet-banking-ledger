@@ -35,15 +35,18 @@ public sealed class UpdatePreferencesRequestValidator : AbstractValidator<Update
         RuleFor(x => x.EnabledChannels).NotNull()
             .Must(c => c.Count <= 3).WithMessage("At most three channels can be specified.");
 
+        // {PropertyValue} - NOT a lambda. The lambda overload receives the parent instance, so
+        // `WithMessage(c => $"'{c}'...")` renders the entire UpdatePreferencesRequest into the
+        // error string. Inside RuleForEach the placeholder resolves to the offending ELEMENT.
         RuleForEach(x => x.EnabledChannels)
             .Must(c => ValidChannels.Contains(c, StringComparer.OrdinalIgnoreCase))
-            .WithMessage(c => $"'{c}' is not a valid channel. Valid values: {string.Join(", ", ValidChannels)}.");
+            .WithMessage($"'{{PropertyValue}}' is not a valid channel. Valid values: {string.Join(", ", ValidChannels)}.");
 
         RuleFor(x => x.SubscribedTypes).NotNull();
         RuleForEach(x => x.SubscribedTypes)
             .Must(t => Enum.TryParse<NotificationType>(t, ignoreCase: true, out _))
-            .WithMessage(t => $"'{t}' is not a valid notification type. Valid values: " +
-                              $"{string.Join(", ", Enum.GetNames<NotificationType>())}.");
+            .WithMessage($"'{{PropertyValue}}' is not a valid notification type. Valid values: " +
+                         $"{string.Join(", ", Enum.GetNames<NotificationType>())}.");
 
         RuleFor(x => x.PreferredLanguage).NotEmpty()
             .Must(l => NotificationPreferences.SupportedLanguages.Contains(l.ToLowerInvariant()))

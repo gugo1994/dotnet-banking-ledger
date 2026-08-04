@@ -140,37 +140,54 @@ public sealed class TransactionRepository(LedgerDbContext context) : ITransactio
             .FirstOrDefaultAsync(t => t.IdempotencyKey == key, cancellationToken);
 
     /// <summary>
-    /// KEYSET pagination over a statement.
+    /// KEYSET pagination over a statement, newest first.
     /// </summary>
     /// <remarks>
     /// <para>The cursor is the <c>(created_at, id)</c> of the last row returned, and the filter is a
-    /// tuple comparison against it. Compare with <c>OFFSET 50000</c>, which makes PostgreSQL read
-    /// and throw away 50 000 rows on every page. Cost here is constant with depth.</para>
+    /// PostgreSQL ROW-VALUE COMPARISON against it: <c>(created_at_utc, id) &lt; (@ts, @id)</c>.
+    /// Compare with <c>OFFSET 50000</c>, which makes PostgreSQL read and throw away 50 000 rows on
+    /// every page. Cost here is constant with depth, and — unlike offset — pages cannot skip or
+    /// repeat rows when new transactions arrive between them, which for a statement is a
+    /// correctness issue rather than a nicety.</para>
+    ///
     /// <para><c>id</c> is in the key because two transactions can share a timestamp; without it a
     /// row on the boundary would be skipped or repeated.</para>
-    /// <para>N+1 pitfall avoided: one query returns the page, and the "is there more" answer comes
-    /// from fetching PageSize + 1 rows rather than from a second COUNT query.</para>
+    ///
+    /// <para><b>Why raw SQL and not LINQ.</b> The obvious LINQ spelling,
+    /// <c>t.CreatedAtUtc == cursor.CreatedAtUtc &amp;&amp; t.Id.Value.CompareTo(cursor.Id) &lt; 0</c>,
+    /// compiles and then throws at query time: <c>Id</c> goes through a value converter, so the
+    /// provider cannot translate <c>.Value.CompareTo(...)</c> into SQL. Page one worked, so the
+    /// endpoint looked healthy until a client followed <c>nextCursor</c>. Regression test:
+    /// <c>Statement_pagination_can_actually_serve_page_two</c>.</para>
+    ///
+    /// <para>N+1 pitfall avoided: one query returns the page, and "is there more" comes from
+    /// fetching PageSize + 1 rows rather than from a second COUNT.</para>
     /// </remarks>
     public async Task<Page<FinancialTransaction>> ListForAccountAsync(
         AccountId accountId, PageRequest page, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(page);
 
-        var query = context.Transactions
-            .Where(t => t.SourceAccountId == accountId || t.DestinationAccountId == accountId);
+        var limit = page.PageSize + 1;
+        var id = accountId.Value;
 
-        if (page.Cursor is { } cursor)
-        {
-            query = query.Where(t =>
-                t.CreatedAtUtc < cursor.CreatedAtUtc ||
-                (t.CreatedAtUtc == cursor.CreatedAtUtc && t.Id.Value.CompareTo(cursor.Id) < 0));
-        }
+        // FromSql interpolation holes become real query parameters, not concatenated text.
+        var query = page.Cursor is { } cursor
+            ? context.Transactions.FromSql($"""
+                SELECT * FROM financial_transactions
+                WHERE (source_account_id = {id} OR destination_account_id = {id})
+                  AND (created_at_utc, id) < ({cursor.CreatedAtUtc}, {cursor.Id})
+                ORDER BY created_at_utc DESC, id DESC
+                LIMIT {limit}
+                """)
+            : context.Transactions.FromSql($"""
+                SELECT * FROM financial_transactions
+                WHERE (source_account_id = {id} OR destination_account_id = {id})
+                ORDER BY created_at_utc DESC, id DESC
+                LIMIT {limit}
+                """);
 
-        var rows = await query
-            .OrderByDescending(t => t.CreatedAtUtc)
-            .ThenByDescending(t => t.Id)
-            .Take(page.PageSize + 1)   // one extra row answers "is there another page"
-            .ToListAsync(cancellationToken);
+        var rows = await query.AsNoTracking().ToListAsync(cancellationToken);
 
         string? nextCursor = null;
         if (rows.Count > page.PageSize)

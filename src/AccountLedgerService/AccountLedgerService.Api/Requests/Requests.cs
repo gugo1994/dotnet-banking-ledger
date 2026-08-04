@@ -59,10 +59,17 @@ internal static class MoneyRules
             // currency's own precision (2 for USD, 0 for JPY).
             .Must(a => decimal.Round(a, 4) == a).WithMessage("Amount has too many decimal places.");
 
+    /// <remarks>
+    /// NOTE THE MESSAGE FORM. The <c>WithMessage</c> overload that takes a lambda is handed the
+    /// INSTANCE BEING VALIDATED, not the property value — so <c>WithMessage(c =&gt; $"'{c}' ...")</c>
+    /// renders the whole request object into a customer-facing string. FluentValidation's
+    /// <c>{PropertyValue}</c> placeholder substitutes the offending value instead, which is both
+    /// correct and avoids echoing a caller's entire payload back at them.
+    /// </remarks>
     public static IRuleBuilderOptions<T, string> ValidCurrency<T>(this IRuleBuilder<T, string> rule) =>
         rule.NotEmpty().Length(3)
             .Must(c => Banking.SharedKernel.Currency.TryFromCode(c, out _))
-            .WithMessage(c => $"'{c}' is not a supported ISO-4217 currency code.");
+            .WithMessage("'{PropertyValue}' is not a supported ISO-4217 currency code.");
 }
 
 public sealed class OpenAccountRequestValidator : AbstractValidator<OpenAccountRequest>

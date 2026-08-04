@@ -47,6 +47,17 @@ public sealed class IdempotencyFilter(
     public const string HeaderName = "Idempotency-Key";
     private const int MaxKeyLength = 128;
 
+    // CONTRACT WITH CONTROLLERS.
+    //
+    // Actions bind the header as `string?`, NOT `string`. That is deliberate: action filters run
+    // AFTER model binding, so a required non-nullable parameter makes MVC reject a missing header
+    // with a generic "The idempotencyKey field is required" before this filter ever runs - and the
+    // explanation below, which actually tells the caller what the header is for, becomes dead code.
+    //
+    // With an optional binding this filter is the single owner of the rule, and an action body is
+    // safe to dereference the key with `!`: OnActionExecutionAsync short-circuits and never calls
+    // next() when the header is absent.
+
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
         ArgumentNullException.ThrowIfNull(context);

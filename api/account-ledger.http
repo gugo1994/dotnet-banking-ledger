@@ -219,9 +219,10 @@ Idempotency-Key: {{fixedKey}}
 
 { "amount": 5000.00, "currency": "USD" }
 
-### 4) Missing the header entirely: 400 validation_failed.
-###    (MVC model binding rejects the required [FromHeader] parameter before
-###     IdempotencyFilter runs, so the filter's friendlier message never shows.)
+### 4) Missing the header entirely: 400 missing_idempotency_key, with a message
+###    explaining what the header is for. Only the CLIENT knows whether a retry is
+###    "the same payment again" or "a second identical payment", so the server
+###    cannot infer the key.
 POST {{ledger}}/api/v1/accounts/{{accountId}}/deposits
 {{auth}}
 {{json}}
@@ -245,7 +246,7 @@ Idempotency-Key: {{$guid}}
 
 { "amount": 10.005, "currency": "USD" }
 
-### 400 validation_failed — caught by FluentValidation at the boundary.
+### 400 validation_failed — caught by FluentValidation, naming the bad value.
 POST {{ledger}}/api/v1/accounts/{{accountId}}/deposits
 {{auth}}
 {{json}}

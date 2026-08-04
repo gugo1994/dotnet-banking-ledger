@@ -37,7 +37,7 @@ public sealed class DepositsController(
     public async Task<ActionResult<TransactionResponse>> DepositAsync(
         Guid accountId,
         [FromBody] AmountRequest request,
-        [FromHeader(Name = IdempotencyFilter.HeaderName)] string idempotencyKey,
+        [FromHeader(Name = IdempotencyFilter.HeaderName)] string? idempotencyKey,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -45,7 +45,7 @@ public sealed class DepositsController(
         var result = await deposit.HandleAsync(
             new DepositCommand(
                 new AccountId(accountId), request.Amount, request.Currency,
-                idempotencyKey, correlation.CorrelationId,
+                idempotencyKey!, correlation.CorrelationId,
                 request.ExternalReference, request.Description),
             cancellationToken);
 
@@ -94,7 +94,7 @@ public sealed class WithdrawalsController(
     public async Task<ActionResult<TransactionResponse>> WithdrawAsync(
         Guid accountId,
         [FromBody] AmountRequest request,
-        [FromHeader(Name = IdempotencyFilter.HeaderName)] string idempotencyKey,
+        [FromHeader(Name = IdempotencyFilter.HeaderName)] string? idempotencyKey,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -102,7 +102,7 @@ public sealed class WithdrawalsController(
         var result = await withdraw.HandleAsync(
             new WithdrawCommand(
                 new AccountId(accountId), request.Amount, request.Currency,
-                idempotencyKey, correlation.CorrelationId,
+                idempotencyKey!, correlation.CorrelationId,
                 request.ExternalReference, request.Description),
             cancellationToken);
 
@@ -141,7 +141,7 @@ public sealed class TransfersController(
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
     public async Task<ActionResult<TransactionResponse>> TransferAsync(
         [FromBody] TransferRequest request,
-        [FromHeader(Name = IdempotencyFilter.HeaderName)] string idempotencyKey,
+        [FromHeader(Name = IdempotencyFilter.HeaderName)] string? idempotencyKey,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -151,7 +151,7 @@ public sealed class TransfersController(
                 new AccountId(request.SourceAccountId),
                 new AccountId(request.DestinationAccountId),
                 request.Amount, request.Currency,
-                idempotencyKey, correlation.CorrelationId, request.Description),
+                idempotencyKey!, correlation.CorrelationId, request.Description),
             cancellationToken);
 
         return CreatedAtAction(nameof(GetTransferAsync), new { transferId = result.TransactionId }, result);
@@ -184,7 +184,7 @@ public sealed class HoldsController(
     public async Task<ActionResult<HoldResponse>> PlaceAsync(
         Guid accountId,
         [FromBody] PlaceHoldRequest request,
-        [FromHeader(Name = IdempotencyFilter.HeaderName)] string idempotencyKey,
+        [FromHeader(Name = IdempotencyFilter.HeaderName)] string? idempotencyKey,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -193,7 +193,7 @@ public sealed class HoldsController(
             new PlaceHoldCommand(
                 new AccountId(accountId), request.Amount, request.Currency, request.Reason,
                 request.ExpiresAtUtc, request.ExternalReference,
-                idempotencyKey, correlation.CorrelationId),
+                idempotencyKey!, correlation.CorrelationId),
             cancellationToken);
 
         return Created($"/api/v1/accounts/{accountId}/holds/{result.HoldId}", result);
@@ -208,7 +208,7 @@ public sealed class HoldsController(
         Guid accountId,
         Guid holdId,
         [FromBody] ReleaseHoldRequest request,
-        [FromHeader(Name = IdempotencyFilter.HeaderName)] string idempotencyKey,
+        [FromHeader(Name = IdempotencyFilter.HeaderName)] string? idempotencyKey,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -216,7 +216,7 @@ public sealed class HoldsController(
         return Ok(await releaseHold.HandleAsync(
             new ReleaseHoldCommand(
                 new AccountId(accountId), new HoldId(holdId), request.Reason,
-                idempotencyKey, correlation.CorrelationId),
+                idempotencyKey!, correlation.CorrelationId),
             cancellationToken));
     }
 
@@ -233,7 +233,7 @@ public sealed class HoldsController(
         Guid accountId,
         Guid holdId,
         [FromBody] CaptureHoldRequest request,
-        [FromHeader(Name = IdempotencyFilter.HeaderName)] string idempotencyKey,
+        [FromHeader(Name = IdempotencyFilter.HeaderName)] string? idempotencyKey,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -241,7 +241,7 @@ public sealed class HoldsController(
         var result = await captureHold.HandleAsync(
             new CaptureHoldCommand(
                 new AccountId(accountId), new HoldId(holdId), request.Amount, request.Currency,
-                idempotencyKey, correlation.CorrelationId),
+                idempotencyKey!, correlation.CorrelationId),
             cancellationToken);
 
         return Created($"/api/v1/transfers/{result.TransactionId}", result);

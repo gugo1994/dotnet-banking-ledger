@@ -67,6 +67,11 @@ builder.Services.AddRateLimiter(options =>
 
 // ------------------------------------------------------------------------------ openapi -----
 builder.Services.AddOpenApi(options =>
+{
+    // Keeps the document honest about Idempotency-Key: the binding is optional so the filter can
+    // own the rule, but the header is genuinely required. See IdempotencyOpenApiTransformer.
+    options.AddOperationTransformer<IdempotencyOpenApiTransformer>();
+
     options.AddDocumentTransformer((document, _, _) =>
     {
         document.Info.Title = "Banking - Account & Ledger API";
@@ -76,7 +81,8 @@ builder.Services.AddOpenApi(options =>
             "deposits, withdrawals, internal transfers and holds. " +
             "All state-changing financial endpoints require an Idempotency-Key header.";
         return Task.CompletedTask;
-    }));
+    });
+});
 
 // --------------------------------------------------------------------------- infrastructure --
 builder.Services.AddLedgerInfrastructure(builder.Configuration);

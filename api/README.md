@@ -193,9 +193,7 @@ curl -s -X POST "$LEDGER/api/v1/accounts/$ACC_A/deposits" \
   -H "$AUTH" -H "$JSON" -H "Idempotency-Key: $(uuidgen)" \
   -d '{"amount":10.005,"currency":"USD"}'
 
-# 400 validation_failed — the header is mandatory on financial routes.
-# (Model binding rejects it before IdempotencyFilter runs, so the code is
-#  validation_failed rather than the filter's missing_idempotency_key.)
+# 400 missing_idempotency_key — and the message explains what the header is for.
 curl -s -X POST "$LEDGER/api/v1/accounts/$ACC_A/deposits" \
   -H "$AUTH" -H "$JSON" -d '{"amount":10.00,"currency":"USD"}'
 ```

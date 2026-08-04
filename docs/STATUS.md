@@ -68,63 +68,65 @@ Documentation delivered: `05-double-entry-ledger`, `08-outbox-inbox`, `09-concur
 this file, and the README. The remaining numbered documents from the original plan (`01`–`04`,
 `06`, `07`, `10`–`12`, `14`, `15`) are not written.
 
-## Known defects (not fixed)
+## Defects found and fixed
 
-**`TransactionRepository.ListForAccountAsync` in AccountLedgerService cannot serve page two.**
-The keyset filter is written as
-`t.CreatedAtUtc == cursor.CreatedAtUtc && t.Id.Value.CompareTo(cursor.Id) < 0`, and EF Core cannot
-translate `.Value.CompareTo(...)` on a value-converted id — the query throws
-`InvalidOperationException` at execution time. Page one works, so the endpoint looks healthy until
-a client follows `nextCursor`.
+Three defects were found by *using* the system — running it by hand and writing its documentation —
+rather than by reading the code. All three are fixed with regression tests that fail without the fix.
 
-Found while building the identical query for notifications, which hit the same wall. The fix is the
-one now used in `NotificationRepository.ListForCustomerAsync`: a PostgreSQL row-value comparison via
-`FromSql`,
+**1 · Statement pagination could not serve page two.**
+`TransactionRepository.ListForAccountAsync` expressed the keyset filter in LINQ as
+`t.CreatedAtUtc == cursor.CreatedAtUtc && t.Id.Value.CompareTo(cursor.Id) < 0`. `Id` goes through
+a value converter, so EF Core cannot translate `.Value.CompareTo(...)` and threw
+`InvalidOperationException` at query time. Page one worked, so the endpoint looked healthy until a
+client followed `nextCursor`.
+
+Fixed with a PostgreSQL row-value comparison via `FromSql` — the canonical keyset form, and a
+better match for the composite index than the LINQ version was:
 
 ```sql
-WHERE customer_id = {id} AND (created_at_utc, id) < ({ts}, {cursorId})
+WHERE (source_account_id = {id} OR destination_account_id = {id})
+  AND (created_at_utc, id) < ({ts}, {cursorId})
 ORDER BY created_at_utc DESC, id DESC
 ```
 
-Left untouched because the brief was explicit about not modifying the verified ledger service.
-It needs the fix plus a regression test that actually requests a second page — the existing ledger
-integration tests only ever request page one, which is why it was never caught.
+*Why it survived so long:* the original integration tests only ever requested page one.
+Test: `Statement_pagination_can_actually_serve_page_two` walks three pages and asserts 8 distinct
+rows, in order, with no overlap.
 
----
-
-**`MoneyRules.ValidCurrency` renders the whole request object into its error message.**
-`AccountLedgerService.Api/Requests/Requests.cs`:
-
-```csharp
-.WithMessage(c => $"'{c}' is not a supported ISO-4217 currency code.");
-```
-
-The `WithMessage` overload that takes a lambda is handed **the instance being validated**, not the
-property value, so `c` is the `AmountRequest`. A client posting `"currency":"XYZ"` gets back:
+**2 · Three validators echoed the whole request object into their error messages.**
+FluentValidation's lambda `WithMessage` overload receives **the instance being validated**, not the
+property value, so `WithMessage(c => $"'{c}' ...")` produced:
 
 ```
 "'AmountRequest { Amount = 10.00, Currency = XYZ, ExternalReference = , Description =  }'
  is not a supported ISO-4217 currency code."
 ```
 
-Echoing the caller's whole payload back inside an error string is ugly, and the habit is dangerous
-on any request that carries something sensitive. Fix: `.WithMessage("'{PropertyValue}' is not a
-supported ISO-4217 currency code.")`, which FluentValidation substitutes per-property.
+Present in `MoneyRules.ValidCurrency` **and** in two `RuleForEach` messages in
+`UpdatePreferencesRequestValidator`. Reflecting a caller's entire payload back inside an error
+string is ugly here and genuinely risky on a request carrying anything sensitive.
 
-Found while writing `api/README.md` — the sample output was wrong, and the code was the reason.
+Fixed with the `{PropertyValue}` placeholder. Tests assert the message *shape* (names the value,
+never the type name), plus `No_validator_message_in_the_system_echoes_its_request_object`, which
+sweeps every validator so a fourth instance cannot be added unnoticed.
 
----
+**3 · The idempotency filter's missing-header message was unreachable.**
+Controllers bound the header as a required `string`, and action filters run **after** model
+binding — so MVC rejected a missing header with a generic "The idempotencyKey field is required"
+and `IdempotencyFilter.MissingKeyProblem` was dead code.
 
-**The `Idempotency-Key` filter's missing-header message is unreachable.**
-Controllers bind the header as a required parameter
-(`[FromHeader(Name = "Idempotency-Key")] string idempotencyKey`), so MVC model binding rejects a
-missing header with `400 validation_failed` *before* `IdempotencyFilter.OnActionExecutionAsync`
-runs. `IdempotencyFilter.MissingKeyProblem` — which explains what the header is for and that a UUID
-is ideal — is therefore dead code.
+Fixed by binding `string?` so the filter is the single owner of the rule. Because that would have
+made OpenAPI advertise the header as optional — the opposite of what the server enforces — an
+`IdempotencyOpenApiTransformer` marks it `required: true` and documents its purpose. Tests cover
+both the response and the published contract.
 
-Not harmful, but the useful message never reaches anyone. Fix: bind the parameter as `string?` and
-let the filter own the check, so there is exactly one place that decides what "missing key" means.
-Documented behaviour in `docs/06-api-routes.md` matches what the server actually returns today.
+Callers now get:
+
+```json
+{ "title": "Missing Idempotency-Key", "status": 400, "errorCode": "missing_idempotency_key",
+  "detail": "State-changing financial endpoints require an 'Idempotency-Key' header containing
+             a client-generated unique value (a UUID is ideal)." }
+```
 
 ## How to continue
 

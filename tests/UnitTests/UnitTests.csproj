@@ -12,6 +12,9 @@
     <ProjectReference Include="../../src/BuildingBlocks/Banking.SharedKernel/Banking.SharedKernel.csproj" />
     <ProjectReference Include="../../src/BuildingBlocks/Banking.EventContracts/Banking.EventContracts.csproj" />
     <ProjectReference Include="../../src/AccountLedgerService/AccountLedgerService.Application/AccountLedgerService.Application.csproj" />
+    <!-- Request validators live in the Api projects and are pure functions worth unit testing. -->
+    <ProjectReference Include="../../src/AccountLedgerService/AccountLedgerService.Api/AccountLedgerService.Api.csproj" />
+    <ProjectReference Include="../../src/NotificationService/NotificationService.Api/NotificationService.Api.csproj" />
     <ProjectReference Include="../../src/IdentityService/IdentityService.Application/IdentityService.Application.csproj" />
     <ProjectReference Include="../../src/CustomerService/CustomerService.Application/CustomerService.Application.csproj" />
     <ProjectReference Include="../../src/NotificationService/NotificationService.Application/NotificationService.Application.csproj" />

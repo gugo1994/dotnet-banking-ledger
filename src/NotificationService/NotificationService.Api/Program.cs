@@ -51,6 +51,11 @@ builder.Services.AddRateLimiter(options =>
 });
 
 builder.Services.AddOpenApi(options =>
+{
+    // Keeps the document honest about Idempotency-Key: the binding is optional so the filter can
+    // own the rule, but the header is genuinely required. See IdempotencyOpenApiTransformer.
+    options.AddOperationTransformer<IdempotencyOpenApiTransformer>();
+
     options.AddDocumentTransformer((document, _, _) =>
     {
         document.Info.Title = "Banking - Notification API";
@@ -60,7 +65,8 @@ builder.Services.AddOpenApi(options =>
             "SMS and push. Exposes notification history and preferences. " +
             "Recipients are always returned masked.";
         return Task.CompletedTask;
-    }));
+    });
+});
 
 builder.Services.AddNotificationInfrastructure(builder.Configuration);
 

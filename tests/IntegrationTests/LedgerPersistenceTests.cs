@@ -191,6 +191,61 @@ public sealed class LedgerPersistenceTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task Statement_pagination_can_actually_serve_page_two()
+    {
+        SkipIfNoDocker();
+
+        // REGRESSION. The keyset filter used to be written in LINQ as
+        //   t.CreatedAtUtc == cursor.CreatedAtUtc && t.Id.Value.CompareTo(cursor.Id) < 0
+        // which EF Core cannot translate, because Id goes through a value converter. It compiled,
+        // page one worked, and the endpoint only threw when a client followed nextCursor - so the
+        // original tests, which never asked for a second page, never caught it.
+        var accountId = await SeedFundedAccountAsync(1000m);
+
+        var (context, accounts, journal, transactions, unitOfWork) = fixture.CreateStack();
+        await using var _ = context;
+
+        // Seven withdrawals + the opening deposit = eight statement lines.
+        for (var i = 0; i < 7; i++)
+        {
+            await using var transaction = await unitOfWork.BeginTransactionAsync(TestContext.Current.CancellationToken);
+            var account = await accounts.GetForUpdateAsync(accountId, TestContext.Current.CancellationToken);
+            var money = Money.Create(10m, Currency.Usd);
+            var financial = NewTransaction(TransactionType.Withdrawal, money, accountId, null);
+            financial.MarkProcessing(DateTime.UtcNow);
+            var posting = TransactionPosting.Withdraw(account!, financial, money, DateTime.UtcNow);
+            financial.MarkCompleted(posting.JournalEntry.Id, DateTime.UtcNow);
+            journal.Add(posting.JournalEntry);
+            transactions.Add(financial);
+            account!.ClearDomainEvents();
+            await unitOfWork.SaveChangesAsync(TestContext.Current.CancellationToken);
+            await unitOfWork.CommitAsync(TestContext.Current.CancellationToken);
+        }
+
+        var repository = new AccountLedgerService.Infrastructure.Repositories.TransactionRepository(context);
+
+        var first = await repository.ListForAccountAsync(
+            accountId, PageRequest.Create(3, null), TestContext.Current.CancellationToken);
+        Assert.Equal(3, first.Items.Count);
+        Assert.True(first.HasMore);
+
+        // The line that used to throw.
+        var second = await repository.ListForAccountAsync(
+            accountId, PageRequest.Create(3, first.NextCursor), TestContext.Current.CancellationToken);
+        Assert.Equal(3, second.Items.Count);
+
+        var third = await repository.ListForAccountAsync(
+            accountId, PageRequest.Create(3, second.NextCursor), TestContext.Current.CancellationToken);
+        Assert.Equal(2, third.Items.Count);
+        Assert.False(third.HasMore);
+
+        // Newest first, no overlap, nothing skipped: 8 distinct rows across 3 pages.
+        var all = first.Items.Concat(second.Items).Concat(third.Items).ToList();
+        Assert.Equal(8, all.Select(t => t.Id).Distinct().Count());
+        Assert.Equal(all.OrderByDescending(t => t.CreatedAtUtc).Select(t => t.Id), all.Select(t => t.Id));
+    }
+
+    [Fact]
     public async Task The_database_refuses_to_update_or_delete_a_posted_ledger_line()
     {
         SkipIfNoDocker();

@@ -20,6 +20,8 @@
           {
             "name": "Idempotency-Key",
             "in": "header",
+            "description": "Client-generated unique value (a UUID is ideal) that makes this request safe to retry. Replaying the same key with the same body returns the stored response without a second financial effect; reusing it with a different body is rejected with 409.",
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -364,6 +366,8 @@
           {
             "name": "Idempotency-Key",
             "in": "header",
+            "description": "Client-generated unique value (a UUID is ideal) that makes this request safe to retry. Replaying the same key with the same body returns the stored response without a second financial effect; reusing it with a different body is rejected with 409.",
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -501,6 +505,8 @@
           {
             "name": "Idempotency-Key",
             "in": "header",
+            "description": "Client-generated unique value (a UUID is ideal) that makes this request safe to retry. Replaying the same key with the same body returns the stored response without a second financial effect; reusing it with a different body is rejected with 409.",
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -629,6 +635,8 @@
           {
             "name": "Idempotency-Key",
             "in": "header",
+            "description": "Client-generated unique value (a UUID is ideal) that makes this request safe to retry. Replaying the same key with the same body returns the stored response without a second financial effect; reusing it with a different body is rejected with 409.",
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -756,6 +764,8 @@
           {
             "name": "Idempotency-Key",
             "in": "header",
+            "description": "Client-generated unique value (a UUID is ideal) that makes this request safe to retry. Replaying the same key with the same body returns the stored response without a second financial effect; reusing it with a different body is rejected with 409.",
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -832,6 +842,8 @@
           {
             "name": "Idempotency-Key",
             "in": "header",
+            "description": "Client-generated unique value (a UUID is ideal) that makes this request safe to retry. Replaying the same key with the same body returns the stored response without a second financial effect; reusing it with a different body is rejected with 409.",
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -908,6 +920,8 @@
           {
             "name": "Idempotency-Key",
             "in": "header",
+            "description": "Client-generated unique value (a UUID is ideal) that makes this request safe to retry. Replaying the same key with the same body returns the stored response without a second financial effect; reusing it with a different body is rejected with 409.",
+            "required": true,
             "schema": {
               "type": "string"
             }
