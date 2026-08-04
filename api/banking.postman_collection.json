@@ -1,0 +1,1428 @@
+{
+  "info": {
+    "name": "Banking System \u2014 Account/Ledger + Notification",
+    "description": "Educational production-style banking backend.\n\nSETUP\n1. Start infrastructure:  docker compose up -d postgres kafka && docker compose up kafka-init\n2. Start services:        ./scripts/run-local.sh   (or docker compose up -d account-ledger-service notification-service)\n3. Mint a token:          python3 scripts/dev-token.py <customerId>\n4. Paste it into the `token` collection variable, then run the folders top to bottom.\n\nRequests capture ids (accountId, holdId, ...) into collection variables automatically, so the folders are runnable in order with the Collection Runner.\n\nEvery state-changing FINANCIAL request sends a fresh {{$guid}} as Idempotency-Key. The 'Idempotency' folder pins a fixed key on purpose, to show replay and key-reuse behaviour.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "ledgerUrl",
+      "value": "http://localhost:8083"
+    },
+    {
+      "key": "notificationUrl",
+      "value": "http://localhost:8084"
+    },
+    {
+      "key": "token",
+      "value": "PASTE_FROM_dev-token.py"
+    },
+    {
+      "key": "customerId",
+      "value": "4c2761fe-b6be-423a-8396-f522d4c8b8fd"
+    },
+    {
+      "key": "accountId",
+      "value": ""
+    },
+    {
+      "key": "secondAccountId",
+      "value": ""
+    },
+    {
+      "key": "holdId",
+      "value": ""
+    },
+    {
+      "key": "transactionId",
+      "value": ""
+    },
+    {
+      "key": "fixedIdempotencyKey",
+      "value": "11111111-2222-3333-4444-555555555555"
+    }
+  ],
+  "item": [
+    {
+      "name": "0 \u00b7 Health",
+      "item": [
+        {
+          "name": "Ledger live",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/health/live",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "health",
+                "live"
+              ]
+            },
+            "description": "Liveness must NOT touch the database. If it did, a DB blip would restart every pod at once and turn a recoverable failure into an outage."
+          }
+        },
+        {
+          "name": "Ledger ready",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/health/ready",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "health",
+                "ready"
+              ]
+            },
+            "description": "Readiness DOES check Postgres and Kafka. Failing removes the pod from the load balancer but leaves it running to recover."
+          }
+        },
+        {
+          "name": "Notification live",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{notificationUrl}}/health/live",
+              "host": [
+                "{{notificationUrl}}"
+              ],
+              "path": [
+                "health",
+                "live"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Notification ready",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{notificationUrl}}/health/ready",
+              "host": [
+                "{{notificationUrl}}"
+              ],
+              "path": [
+                "health",
+                "ready"
+              ]
+            },
+            "description": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "1 \u00b7 Accounts",
+      "item": [
+        {
+          "name": "Open account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts"
+              ]
+            },
+            "description": "404 customer_not_known means the ledger's local customer projection has not caught up; it is fed asynchronously by bank.customer.created.v1.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"{{customerId}}\",\n  \"currency\": \"USD\",\n  \"overdraftLimit\": 0,\n  \"lowBalanceThreshold\": 100.0,\n  \"activateImmediately\": true\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"2xx\", () => pm.response.to.be.success);",
+                  "const b = pm.response.json();",
+                  "pm.collectionVariables.set(\"accountId\", b.accountId);",
+                  "console.log(\"accountId =\", b.accountId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Open second account (transfer target)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"{{customerId}}\",\n  \"currency\": \"USD\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"2xx\", () => pm.response.to.be.success);",
+                  "const b = pm.response.json();",
+                  "pm.collectionVariables.set(\"secondAccountId\", b.accountId);",
+                  "console.log(\"secondAccountId =\", b.accountId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get account",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/{{accountId}}",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "{{accountId}}"
+              ]
+            },
+            "description": "Returns accountNumberMasked. The full number is never exposed by any route."
+          }
+        },
+        {
+          "name": "Get balance",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/{{accountId}}/balance",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "{{accountId}}",
+                "balance"
+              ]
+            },
+            "description": "THREE different numbers: ledgerBalance (the books), availableBalance (minus holds), spendableBalance (plus overdraft \u2014 what withdrawals check)."
+          }
+        },
+        {
+          "name": "Transactions (page 1)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/{{accountId}}/transactions?pageSize=10",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "{{accountId}}",
+                "transactions"
+              ],
+              "query": [
+                {
+                  "key": "pageSize",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "Keyset pagination, newest first. Follow nextCursor for page 2. Includes FAILED transactions \u2014 a decline is a fact the customer may need."
+          }
+        },
+        {
+          "name": "Block account",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/{{accountId}}/status",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "{{accountId}}",
+                "status"
+              ]
+            },
+            "description": "`reason` is required \u2014 it lands in the audit trail. A blocked account refuses DEPOSITS too: accepting funds you cannot pay out is worse than refusing them.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"Blocked\",\n  \"reason\": \"AML review case 12345\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Unblock account",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/{{accountId}}/status",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "{{accountId}}",
+                "status"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"Active\",\n  \"reason\": \"cleared by compliance\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2 \u00b7 Money movement",
+      "item": [
+        {
+          "name": "Deposit 1000",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/{{accountId}}/deposits",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "{{accountId}}",
+                "deposits"
+              ]
+            },
+            "description": "DEBIT cash, CREDIT the customer's deposit account. No funds check \u2014 a deposit may legitimately clear an overdraft.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 1000.0,\n  \"currency\": \"USD\",\n  \"description\": \"initial funding\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"2xx\", () => pm.response.to.be.success);",
+                  "const b = pm.response.json();",
+                  "pm.collectionVariables.set(\"transactionId\", b.transactionId);",
+                  "console.log(\"transactionId =\", b.transactionId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get deposit",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/deposits/{{transactionId}}",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "deposits",
+                "{{transactionId}}"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Withdraw 250",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/{{accountId}}/withdrawals",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "{{accountId}}",
+                "withdrawals"
+              ]
+            },
+            "description": "Checked against SPENDABLE balance while holding SELECT ... FOR UPDATE, so concurrent withdrawals cannot jointly overdraw.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 250.0,\n  \"currency\": \"USD\",\n  \"externalReference\": \"ATM-4471\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Withdraw too much \u2192 422",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/{{accountId}}/withdrawals",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "{{accountId}}",
+                "withdrawals"
+              ]
+            },
+            "description": "The decline is STILL RECORDED: a Failed transaction row is persisted and bank.money.withdrawal-failed.v1 published, so the customer is notified. Response carries the exact shortfall.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 999999.0,\n  \"currency\": \"USD\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"422 insufficient_funds\", () => {",
+                  "  pm.response.to.have.status(422);",
+                  "  pm.expect(pm.response.json().errorCode).to.eql(\"insufficient_funds\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Transfer 175",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/transfers",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transfers"
+              ]
+            },
+            "description": "Both legs are lines of ONE journal entry in ONE PostgreSQL transaction \u2014 no saga, no compensation window. Notifies BOTH parties.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceAccountId\": \"{{accountId}}\",\n  \"destinationAccountId\": \"{{secondAccountId}}\",\n  \"amount\": 175.0,\n  \"currency\": \"USD\",\n  \"description\": \"rent\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Transfer to self \u2192 422",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/transfers",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "transfers"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceAccountId\": \"{{accountId}}\",\n  \"destinationAccountId\": \"{{accountId}}\",\n  \"amount\": 10.0,\n  \"currency\": \"USD\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3 \u00b7 Holds",
+      "item": [
+        {
+          "name": "Place hold 120",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/{{accountId}}/holds",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "{{accountId}}",
+                "holds"
+              ]
+            },
+            "description": "Reduces AVAILABLE balance, writes NO ledger entry \u2014 nothing has moved yet.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 120.0,\n  \"currency\": \"USD\",\n  \"reason\": \"card authorisation\",\n  \"externalReference\": \"AUTH-99182\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"2xx\", () => pm.response.to.be.success);",
+                  "const b = pm.response.json();",
+                  "pm.collectionVariables.set(\"holdId\", b.holdId);",
+                  "console.log(\"holdId =\", b.holdId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Balance during hold",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/{{accountId}}/balance",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "{{accountId}}",
+                "balance"
+              ]
+            },
+            "description": "ledgerBalance unchanged; availableBalance down by 120. That is why a bank shows you two numbers."
+          }
+        },
+        {
+          "name": "Capture 104 of 120",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/{{accountId}}/holds/{{holdId}}/capture",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "{{accountId}}",
+                "holds",
+                "{{holdId}}",
+                "capture"
+              ]
+            },
+            "description": "The restaurant scenario: authorise 120, capture 104. The 16.00 difference is released automatically. THIS is where the money moves and a journal entry appears.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 104.0,\n  \"currency\": \"USD\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Release a hold",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/{{accountId}}/holds/{{holdId}}/release",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "{{accountId}}",
+                "holds",
+                "{{holdId}}",
+                "release"
+              ]
+            },
+            "description": "Run against a fresh hold. Funds spendable again; still no ledger entry.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"merchant cancelled\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4 \u00b7 Idempotency",
+      "item": [
+        {
+          "name": "1 \u00b7 First send (executes)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{fixedIdempotencyKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/{{accountId}}/deposits",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "{{accountId}}",
+                "deposits"
+              ]
+            },
+            "description": "Moves money normally.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 50.0,\n  \"currency\": \"USD\"\n}"
+            }
+          }
+        },
+        {
+          "name": "2 \u00b7 Same key + same body (replays)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{fixedIdempotencyKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/{{accountId}}/deposits",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "{{accountId}}",
+                "deposits"
+              ]
+            },
+            "description": "Stored response replayed verbatim. Check the Idempotency-Replayed: true header. The balance does NOT change again.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 50.0,\n  \"currency\": \"USD\"\n}"
+            }
+          }
+        },
+        {
+          "name": "3 \u00b7 Same key + different body (409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{fixedIdempotencyKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/{{accountId}}/deposits",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "{{accountId}}",
+                "deposits"
+              ]
+            },
+            "description": "409 idempotency_key_reuse. A client bug must not silently receive the answer to a different question.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 5000.0,\n  \"currency\": \"USD\"\n}"
+            }
+          }
+        },
+        {
+          "name": "4 \u00b7 No key at all (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/{{accountId}}/deposits",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "{{accountId}}",
+                "deposits"
+              ]
+            },
+            "description": "400 missing_idempotency_key. Only the client knows whether a retry is 'the same payment again' or 'a second identical payment', so the server cannot infer the key.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 50.0,\n  \"currency\": \"USD\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5 \u00b7 Notifications",
+      "item": [
+        {
+          "name": "Get preferences",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{notificationUrl}}/api/v1/customers/{{customerId}}/notification-preferences",
+              "host": [
+                "{{notificationUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "customers",
+                "{{customerId}}",
+                "notification-preferences"
+              ]
+            },
+            "description": "Never 404s: returns the DEFAULTS currently in force (e-mail only, every type subscribed), which is what a settings UI needs."
+          }
+        },
+        {
+          "name": "Set preferences (all channels)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{notificationUrl}}/api/v1/customers/{{customerId}}/notification-preferences",
+              "host": [
+                "{{notificationUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "customers",
+                "{{customerId}}",
+                "notification-preferences"
+              ]
+            },
+            "description": "CONTACT DETAILS ARE SUPPLIED HERE AND NOWHERE ELSE. Integration events carry only masked forms, because a Kafka topic is readable by every consumer, replica and backup. Until this is set, notifications are recorded as Skipped: no_recipient_configured.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabledChannels\": [\n    \"Email\",\n    \"Sms\",\n    \"Push\"\n  ],\n  \"subscribedTypes\": [\n    \"DepositCompleted\",\n    \"WithdrawalCompleted\",\n    \"WithdrawalFailed\",\n    \"TransferSent\",\n    \"TransferReceived\",\n    \"TransferFailed\",\n    \"LowBalance\",\n    \"SuspiciousActivity\"\n  ],\n  \"preferredLanguage\": \"en\",\n  \"timeZoneId\": \"Asia/Yerevan\",\n  \"lowBalanceThreshold\": 100.0,\n  \"lowBalanceCurrency\": \"USD\",\n  \"quietHoursEnabled\": false,\n  \"emailAddress\": \"alice@bank.local\",\n  \"phoneNumber\": \"+37491123456\",\n  \"pushDeviceToken\": \"device-token-abcdef0123456789\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Set quiet hours 22:00\u201307:00",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{notificationUrl}}/api/v1/customers/{{customerId}}/notification-preferences",
+              "host": [
+                "{{notificationUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "customers",
+                "{{customerId}}",
+                "notification-preferences"
+              ]
+            },
+            "description": "Local wall-clock plus an IANA zone. Crossing midnight is the normal case. Urgent types (WithdrawalFailed, TransferFailed, SuspiciousActivity) ignore the window \u2014 someone who asked not to be disturbed still wants to know their card was declined.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabledChannels\": [\n    \"Email\"\n  ],\n  \"subscribedTypes\": [\n    \"DepositCompleted\",\n    \"WithdrawalFailed\"\n  ],\n  \"preferredLanguage\": \"en\",\n  \"timeZoneId\": \"Asia/Yerevan\",\n  \"quietHoursEnabled\": true,\n  \"quietHoursStart\": \"22:00\",\n  \"quietHoursEnd\": \"07:00\",\n  \"emailAddress\": \"alice@bank.local\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Force provider failures",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{notificationUrl}}/api/v1/customers/{{customerId}}/notification-preferences",
+              "host": [
+                "{{notificationUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "customers",
+                "{{customerId}}",
+                "notification-preferences"
+              ]
+            },
+            "description": "The simulated senders honour deterministic triggers: 'transient-fail' retries 4x with 2s/4s/8s backoff then fails; 'permanent-fail' gives up on attempt 1. Post a deposit afterwards and watch the list.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabledChannels\": [\n    \"Email\",\n    \"Sms\",\n    \"Push\"\n  ],\n  \"subscribedTypes\": [\n    \"DepositCompleted\"\n  ],\n  \"preferredLanguage\": \"en\",\n  \"timeZoneId\": \"UTC\",\n  \"emailAddress\": \"transient-fail@bank.local\",\n  \"phoneNumber\": \"+37491123456\",\n  \"pushDeviceToken\": \"permanent-fail-token-0123456789\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List notifications",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{notificationUrl}}/api/v1/customers/{{customerId}}/notifications?pageSize=25",
+              "host": [
+                "{{notificationUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "customers",
+                "{{customerId}}",
+                "notifications"
+              ],
+              "query": [
+                {
+                  "key": "pageSize",
+                  "value": "25"
+                }
+              ]
+            },
+            "description": "Read-only by design. recipientMasked is the only recipient form returned \u2014 the response record has no field capable of carrying the real address. A Skipped row always carries a skipReason."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const b = pm.response.json();",
+                  "pm.test(\"recipients are masked\", () => {",
+                  "  b.items.forEach(n => pm.expect(n).to.not.have.property(\"recipient\"));",
+                  "});",
+                  "if (b.nextCursor) { pm.collectionVariables.set(\"notificationCursor\", b.nextCursor); }"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "6 \u00b7 Error shapes",
+      "item": [
+        {
+          "name": "401 \u00b7 no token",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/{{accountId}}",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "{{accountId}}"
+              ]
+            },
+            "description": "No Authorization header."
+          }
+        },
+        {
+          "name": "404 \u00b7 account not found",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/00000000-0000-0000-0000-000000000000",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "00000000-0000-0000-0000-000000000000"
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "400 \u00b7 too much precision for USD",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/{{accountId}}/deposits",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "{{accountId}}",
+                "deposits"
+              ]
+            },
+            "description": "Rejected, NOT rounded. Silent rounding is how money disappears.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 10.005,\n  \"currency\": \"USD\"\n}"
+            }
+          }
+        },
+        {
+          "name": "400 \u00b7 unsupported currency",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{ledgerUrl}}/api/v1/accounts/{{accountId}}/deposits",
+              "host": [
+                "{{ledgerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "accounts",
+                "{{accountId}}",
+                "deposits"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 10.0,\n  \"currency\": \"XYZ\"\n}"
+            }
+          }
+        },
+        {
+          "name": "403 \u00b7 another customer's notifications",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "postman-{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{notificationUrl}}/api/v1/customers/00000000-0000-0000-0000-000000000001/notifications",
+              "host": [
+                "{{notificationUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "customers",
+                "00000000-0000-0000-0000-000000000001",
+                "notifications"
+              ]
+            },
+            "description": "The permission grants the ABILITY; ownership is a separate check made after the resource is loaded."
+          }
+        }
+      ]
+    }
+  ]
+}

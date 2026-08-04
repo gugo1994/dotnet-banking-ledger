@@ -68,7 +68,7 @@ Documentation delivered: `05-double-entry-ledger`, `08-outbox-inbox`, `09-concur
 this file, and the README. The remaining numbered documents from the original plan (`01`–`04`,
 `06`, `07`, `10`–`12`, `14`, `15`) are not written.
 
-## Known defect (not fixed, out of scope)
+## Known defects (not fixed)
 
 **`TransactionRepository.ListForAccountAsync` in AccountLedgerService cannot serve page two.**
 The keyset filter is written as
@@ -89,6 +89,42 @@ ORDER BY created_at_utc DESC, id DESC
 Left untouched because the brief was explicit about not modifying the verified ledger service.
 It needs the fix plus a regression test that actually requests a second page — the existing ledger
 integration tests only ever request page one, which is why it was never caught.
+
+---
+
+**`MoneyRules.ValidCurrency` renders the whole request object into its error message.**
+`AccountLedgerService.Api/Requests/Requests.cs`:
+
+```csharp
+.WithMessage(c => $"'{c}' is not a supported ISO-4217 currency code.");
+```
+
+The `WithMessage` overload that takes a lambda is handed **the instance being validated**, not the
+property value, so `c` is the `AmountRequest`. A client posting `"currency":"XYZ"` gets back:
+
+```
+"'AmountRequest { Amount = 10.00, Currency = XYZ, ExternalReference = , Description =  }'
+ is not a supported ISO-4217 currency code."
+```
+
+Echoing the caller's whole payload back inside an error string is ugly, and the habit is dangerous
+on any request that carries something sensitive. Fix: `.WithMessage("'{PropertyValue}' is not a
+supported ISO-4217 currency code.")`, which FluentValidation substitutes per-property.
+
+Found while writing `api/README.md` — the sample output was wrong, and the code was the reason.
+
+---
+
+**The `Idempotency-Key` filter's missing-header message is unreachable.**
+Controllers bind the header as a required parameter
+(`[FromHeader(Name = "Idempotency-Key")] string idempotencyKey`), so MVC model binding rejects a
+missing header with `400 validation_failed` *before* `IdempotencyFilter.OnActionExecutionAsync`
+runs. `IdempotencyFilter.MissingKeyProblem` — which explains what the header is for and that a UUID
+is ideal — is therefore dead code.
+
+Not harmful, but the useful message never reaches anyone. Fix: bind the parameter as `string?` and
+let the filter own the check, so there is exactly one place that decides what "missing key" means.
+Documented behaviour in `docs/06-api-routes.md` matches what the server actually returns today.
 
 ## How to continue
 

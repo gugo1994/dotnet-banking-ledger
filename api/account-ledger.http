@@ -1,0 +1,254 @@
+### Account & Ledger API — :8083
+#
+# VS Code REST Client / JetBrains HTTP Client. Select the "local" environment
+# (http-client.env.json), then get a token:
+#
+#     python3 scripts/dev-token.py 4c2761fe-b6be-423a-8396-f522d4c8b8fd
+#
+# and paste it into `token`. Requests below run top to bottom; several capture a
+# value from the response into a variable the next one uses.
+#
+# NOTE: {{$guid}} generates a fresh Idempotency-Key per send. That is the point —
+# re-sending with the SAME key replays the stored response instead of moving money
+# again. The "idempotency" section below demonstrates both behaviours deliberately.
+
+@ledger    = {{ledgerUrl}}
+@auth      = Authorization: Bearer {{token}}
+@json      = Content-Type: application/json
+
+### ─── health ────────────────────────────────────────────────────────────────
+# Liveness must NOT touch the database: a DB blip must not restart every pod.
+GET {{ledger}}/health/live
+
+### Readiness DOES check Postgres and Kafka. 503 removes the pod from the LB.
+GET {{ledger}}/health/ready
+
+### OpenAPI document (the file in this folder is an export of exactly this)
+GET {{ledger}}/openapi/v1.json
+
+### ─── accounts ──────────────────────────────────────────────────────────────
+# 404 customer_not_known means the ledger's customer projection has not caught up
+# yet; it is fed asynchronously by bank.customer.created.v1.
+# @name openAccount
+POST {{ledger}}/api/v1/accounts
+{{auth}}
+{{json}}
+Idempotency-Key: {{$guid}}
+X-Correlation-Id: demo-open-account
+
+{
+  "customerId": "{{customerId}}",
+  "currency": "USD",
+  "overdraftLimit": 0,
+  "lowBalanceThreshold": 100.00,
+  "activateImmediately": true
+}
+
+### Capture the new id for the requests below.
+@accountId = {{openAccount.response.body.accountId}}
+
+### Open a second account, so transfers have somewhere to go.
+# @name openSecondAccount
+POST {{ledger}}/api/v1/accounts
+{{auth}}
+{{json}}
+Idempotency-Key: {{$guid}}
+
+{ "customerId": "{{customerId}}", "currency": "USD" }
+
+###
+@secondAccountId = {{openSecondAccount.response.body.accountId}}
+
+### Read the account. accountNumberMasked only — never the full number.
+GET {{ledger}}/api/v1/accounts/{{accountId}}
+{{auth}}
+
+### Balance: ledger vs available vs spendable are THREE DIFFERENT NUMBERS.
+#   ledgerBalance    — what the books say (statements print this)
+#   availableBalance — ledger minus active holds
+#   spendableBalance — available plus overdraft (withdrawals check this)
+GET {{ledger}}/api/v1/accounts/{{accountId}}/balance
+{{auth}}
+
+### Statement, keyset-paginated, newest first. Follow `nextCursor` for page 2.
+GET {{ledger}}/api/v1/accounts/{{accountId}}/transactions?pageSize=10
+{{auth}}
+
+### ─── deposits ──────────────────────────────────────────────────────────────
+# DEBIT cash, CREDIT the customer's deposit account. No funds check: a deposit
+# may legitimately clear an overdraft.
+# @name deposit
+POST {{ledger}}/api/v1/accounts/{{accountId}}/deposits
+{{auth}}
+{{json}}
+Idempotency-Key: {{$guid}}
+
+{ "amount": 1000.00, "currency": "USD", "description": "initial funding" }
+
+###
+@transactionId = {{deposit.response.body.transactionId}}
+
+### Fetch it back.
+GET {{ledger}}/api/v1/deposits/{{transactionId}}
+{{auth}}
+
+### ─── withdrawals ───────────────────────────────────────────────────────────
+# Checked against SPENDABLE balance while holding SELECT ... FOR UPDATE, so
+# concurrent withdrawals cannot jointly overdraw.
+POST {{ledger}}/api/v1/accounts/{{accountId}}/withdrawals
+{{auth}}
+{{json}}
+Idempotency-Key: {{$guid}}
+
+{ "amount": 250.00, "currency": "USD", "externalReference": "ATM-4471" }
+
+### 422 insufficient_funds — AND the decline is still recorded: a Failed
+### transaction row is persisted and bank.money.withdrawal-failed.v1 published,
+### so the customer is notified. Response carries the exact shortfall.
+POST {{ledger}}/api/v1/accounts/{{accountId}}/withdrawals
+{{auth}}
+{{json}}
+Idempotency-Key: {{$guid}}
+
+{ "amount": 999999.00, "currency": "USD" }
+
+### ─── transfers ─────────────────────────────────────────────────────────────
+# Both legs are lines of ONE journal entry in ONE transaction. No saga, no
+# compensation window. Notifies BOTH parties (TransferSent + TransferReceived).
+POST {{ledger}}/api/v1/transfers
+{{auth}}
+{{json}}
+Idempotency-Key: {{$guid}}
+
+{
+  "sourceAccountId": "{{accountId}}",
+  "destinationAccountId": "{{secondAccountId}}",
+  "amount": 175.00,
+  "currency": "USD",
+  "description": "rent"
+}
+
+### 422 same_account_transfer.
+POST {{ledger}}/api/v1/transfers
+{{auth}}
+{{json}}
+Idempotency-Key: {{$guid}}
+
+{ "sourceAccountId": "{{accountId}}", "destinationAccountId": "{{accountId}}",
+  "amount": 10.00, "currency": "USD" }
+
+### ─── holds ─────────────────────────────────────────────────────────────────
+# The card-authorisation model. Placing a hold reduces AVAILABLE balance and
+# writes NO ledger entry — nothing has moved yet.
+# @name placeHold
+POST {{ledger}}/api/v1/accounts/{{accountId}}/holds
+{{auth}}
+{{json}}
+Idempotency-Key: {{$guid}}
+
+{ "amount": 120.00, "currency": "USD", "reason": "card authorisation",
+  "externalReference": "AUTH-99182" }
+
+###
+@holdId = {{placeHold.response.body.holdId}}
+
+### Balance again: ledgerBalance unchanged, availableBalance down by 120.
+GET {{ledger}}/api/v1/accounts/{{accountId}}/balance
+{{auth}}
+
+### Capture LESS than was held — the restaurant scenario. The 16.00 difference
+### is released automatically. THIS is where the money moves and an entry appears.
+POST {{ledger}}/api/v1/accounts/{{accountId}}/holds/{{holdId}}/capture
+{{auth}}
+{{json}}
+Idempotency-Key: {{$guid}}
+
+{ "amount": 104.00, "currency": "USD" }
+
+### Release instead of capturing (run against a fresh hold). No ledger entry.
+POST {{ledger}}/api/v1/accounts/{{accountId}}/holds/{{holdId}}/release
+{{auth}}
+{{json}}
+Idempotency-Key: {{$guid}}
+
+{ "reason": "merchant cancelled" }
+
+### ─── account status ────────────────────────────────────────────────────────
+# `reason` is required: it lands in the audit trail. A blocked account refuses
+# DEPOSITS too — accepting funds you cannot pay out is worse than refusing them.
+PATCH {{ledger}}/api/v1/accounts/{{accountId}}/status
+{{auth}}
+{{json}}
+
+{ "status": "Blocked", "reason": "AML review case 12345" }
+
+### Unblock.
+PATCH {{ledger}}/api/v1/accounts/{{accountId}}/status
+{{auth}}
+{{json}}
+
+{ "status": "Active", "reason": "cleared by compliance" }
+
+### ─── idempotency: the behaviour that matters ───────────────────────────────
+# A FIXED key, so it can be replayed deliberately.
+@fixedKey = 11111111-2222-3333-4444-555555555555
+
+### 1) First send: executes, moves money.
+POST {{ledger}}/api/v1/accounts/{{accountId}}/deposits
+{{auth}}
+{{json}}
+Idempotency-Key: {{fixedKey}}
+
+{ "amount": 50.00, "currency": "USD" }
+
+### 2) Same key, SAME body: stored response replayed verbatim.
+###    Look for `Idempotency-Replayed: true`. The balance does NOT change again.
+POST {{ledger}}/api/v1/accounts/{{accountId}}/deposits
+{{auth}}
+{{json}}
+Idempotency-Key: {{fixedKey}}
+
+{ "amount": 50.00, "currency": "USD" }
+
+### 3) Same key, DIFFERENT body: 409 idempotency_key_reuse. A client bug must
+###    not silently receive the answer to a different question.
+POST {{ledger}}/api/v1/accounts/{{accountId}}/deposits
+{{auth}}
+{{json}}
+Idempotency-Key: {{fixedKey}}
+
+{ "amount": 5000.00, "currency": "USD" }
+
+### 4) Missing the header entirely: 400 validation_failed.
+###    (MVC model binding rejects the required [FromHeader] parameter before
+###     IdempotencyFilter runs, so the filter's friendlier message never shows.)
+POST {{ledger}}/api/v1/accounts/{{accountId}}/deposits
+{{auth}}
+{{json}}
+
+{ "amount": 50.00, "currency": "USD" }
+
+### ─── error shapes ──────────────────────────────────────────────────────────
+### 401 — no token.
+GET {{ledger}}/api/v1/accounts/{{accountId}}
+
+### 404 account_not_found.
+GET {{ledger}}/api/v1/accounts/00000000-0000-0000-0000-000000000000
+{{auth}}
+
+### 400 — 10.005 has more precision than USD allows. Rejected, NOT rounded:
+### silent rounding is how money disappears.
+POST {{ledger}}/api/v1/accounts/{{accountId}}/deposits
+{{auth}}
+{{json}}
+Idempotency-Key: {{$guid}}
+
+{ "amount": 10.005, "currency": "USD" }
+
+### 400 validation_failed — caught by FluentValidation at the boundary.
+POST {{ledger}}/api/v1/accounts/{{accountId}}/deposits
+{{auth}}
+{{json}}
+Idempotency-Key: {{$guid}}
+
+{ "amount": 10.00, "currency": "XYZ" }

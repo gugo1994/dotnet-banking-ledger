@@ -1,0 +1,169 @@
+### Notification API — :8084
+#
+# Select the "local" environment and paste a token from
+#     python3 scripts/dev-token.py <customerId>
+#
+# The interesting part of this service is what it does with events it did NOT
+# receive over HTTP. To see the full pipeline, run the ledger requests in
+# account-ledger.http first, then re-run the notification list below.
+
+@notify = {{notificationUrl}}
+@auth   = Authorization: Bearer {{token}}
+@json   = Content-Type: application/json
+
+### ─── health ────────────────────────────────────────────────────────────────
+GET {{notify}}/health/live
+
+### Readiness checks Postgres and Kafka — a consumer that cannot reach the
+### broker is not ready, even though the process is perfectly alive.
+GET {{notify}}/health/ready
+
+###
+GET {{notify}}/openapi/v1.json
+
+### ─── preferences ───────────────────────────────────────────────────────────
+# GET never 404s: a customer who has never opened the settings screen gets the
+# DEFAULTS currently in force (e-mail only, every type subscribed), which is
+# what a settings UI actually needs.
+GET {{notify}}/api/v1/customers/{{customerId}}/notification-preferences
+{{auth}}
+
+### PUT replaces the WHOLE document. Partial updates would make "unsubscribe
+### from everything" ambiguous with "don't change my subscriptions".
+#
+# CONTACT DETAILS ARE SUPPLIED HERE AND NOWHERE ELSE. Integration events carry
+# only masked forms, because a Kafka topic is readable by every consumer,
+# replica and backup. Until this is set, notifications are recorded as
+# Skipped: no_recipient_configured — expected on a fresh system, not a bug.
+PUT {{notify}}/api/v1/customers/{{customerId}}/notification-preferences
+{{auth}}
+{{json}}
+
+{
+  "enabledChannels": ["Email", "Sms", "Push"],
+  "subscribedTypes": [
+    "DepositCompleted", "WithdrawalCompleted", "WithdrawalFailed",
+    "TransferSent", "TransferReceived", "TransferFailed",
+    "LowBalance", "SuspiciousActivity"
+  ],
+  "preferredLanguage": "en",
+  "timeZoneId": "Asia/Yerevan",
+  "lowBalanceThreshold": 100.00,
+  "lowBalanceCurrency": "USD",
+  "quietHoursEnabled": false,
+  "emailAddress": "alice@bank.local",
+  "phoneNumber": "+37491123456",
+  "pushDeviceToken": "device-token-abcdef0123456789"
+}
+
+### Quiet hours, expressed in LOCAL wall-clock time plus an IANA zone.
+### 22:00 -> 07:00 crosses midnight; that is the normal case, not an error.
+### Storing the window pre-converted to UTC breaks twice a year at the DST
+### transition, which is why the zone is stored instead.
+###
+### Urgent types (WithdrawalFailed, TransferFailed, SuspiciousActivity) ignore
+### this window: someone who asked not to be disturbed still wants to know
+### their card was declined.
+PUT {{notify}}/api/v1/customers/{{customerId}}/notification-preferences
+{{auth}}
+{{json}}
+
+{
+  "enabledChannels": ["Email"],
+  "subscribedTypes": ["DepositCompleted", "WithdrawalFailed"],
+  "preferredLanguage": "en",
+  "timeZoneId": "Asia/Yerevan",
+  "quietHoursEnabled": true,
+  "quietHoursStart": "22:00",
+  "quietHoursEnd": "07:00",
+  "emailAddress": "alice@bank.local"
+}
+
+### Armenian templates. Unsupported languages fall back to English rather than
+### failing — a customer with an exotic locale must still be told they were declined.
+PUT {{notify}}/api/v1/customers/{{customerId}}/notification-preferences
+{{auth}}
+{{json}}
+
+{
+  "enabledChannels": ["Email"],
+  "subscribedTypes": ["DepositCompleted"],
+  "preferredLanguage": "hy",
+  "timeZoneId": "Asia/Yerevan",
+  "emailAddress": "alice@bank.local"
+}
+
+### Switch everything off. Allowed — and each suppressed notification is still
+### RECORDED, with skipReason = no_channels_enabled.
+PUT {{notify}}/api/v1/customers/{{customerId}}/notification-preferences
+{{auth}}
+{{json}}
+
+{ "enabledChannels": [], "subscribedTypes": [], "preferredLanguage": "en", "timeZoneId": "UTC" }
+
+### ─── notification history ──────────────────────────────────────────────────
+# Read-only by design. A notification is a FACT about what the bank told a
+# customer; there is no edit or delete route, exactly as the ledger has none.
+#
+# `recipientMasked` is the only recipient form returned — the response record
+# has no field capable of carrying the real address.
+GET {{notify}}/api/v1/customers/{{customerId}}/notifications?pageSize=25
+{{auth}}
+
+### Page 2 — paste `nextCursor` from the response above. Keyset pagination:
+### constant cost at any depth, and pages cannot skip or repeat rows.
+GET {{notify}}/api/v1/customers/{{customerId}}/notifications?pageSize=25&cursor=PASTE_NEXT_CURSOR
+{{auth}}
+
+### ─── forcing failures (simulated providers) ────────────────────────────────
+# The simulated senders honour deterministic triggers in the address, so retry
+# behaviour can be exercised without waiting on a coin flip.
+
+### `transient-fail` -> retried 4x with 2s/4s/8s backoff, then Failed.
+### `permanent-fail` -> Failed on attempt 1, never retried. A malformed address
+###                     will be just as malformed in thirty seconds.
+### Set these, then post a deposit via account-ledger.http and watch the list.
+PUT {{notify}}/api/v1/customers/{{customerId}}/notification-preferences
+{{auth}}
+{{json}}
+
+{
+  "enabledChannels": ["Email", "Sms", "Push"],
+  "subscribedTypes": ["DepositCompleted"],
+  "preferredLanguage": "en",
+  "timeZoneId": "UTC",
+  "emailAddress": "transient-fail@bank.local",
+  "phoneNumber": "+37491123456",
+  "pushDeviceToken": "permanent-fail-token-0123456789"
+}
+
+### ─── validation errors ─────────────────────────────────────────────────────
+### 400 — unknown channel.
+PUT {{notify}}/api/v1/customers/{{customerId}}/notification-preferences
+{{auth}}
+{{json}}
+
+{ "enabledChannels": ["Telegram"], "subscribedTypes": [], "preferredLanguage": "en", "timeZoneId": "UTC" }
+
+### 400 — a threshold without a currency cannot be compared to a balance.
+PUT {{notify}}/api/v1/customers/{{customerId}}/notification-preferences
+{{auth}}
+{{json}}
+
+{ "enabledChannels": ["Email"], "subscribedTypes": ["LowBalance"],
+  "preferredLanguage": "en", "timeZoneId": "UTC", "lowBalanceThreshold": 100.00 }
+
+### 400 — not a real IANA zone. Validated eagerly: an unresolvable zone found at
+### send time would suppress or release notifications unpredictably, long after
+### the bad value was accepted.
+PUT {{notify}}/api/v1/customers/{{customerId}}/notification-preferences
+{{auth}}
+{{json}}
+
+{ "enabledChannels": ["Email"], "subscribedTypes": [], "preferredLanguage": "en",
+  "timeZoneId": "Mars/Olympus_Mons" }
+
+### 403 — another customer's data. The permission grants the ABILITY; ownership
+### is a separate check made after the resource is loaded.
+GET {{notify}}/api/v1/customers/00000000-0000-0000-0000-000000000001/notifications
+{{auth}}

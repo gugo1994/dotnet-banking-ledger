@@ -81,6 +81,7 @@ Everything also runs in containers:
 docker compose up -d --build account-ledger-service notification-service
 ```
 
+- **API testing resources**: [`api/`](api/) — OpenAPI exports, `.http` files, Postman collection, curl walkthrough
 - Ledger API reference (Scalar): <http://localhost:8083/scalar/v1>
 - Notification API reference: <http://localhost:8084/scalar/v1>
 - Health on both: `/health/live`, `/health/ready`
@@ -173,10 +174,12 @@ Dependency direction is **enforced by tests**, not by convention:
 | [09-concurrency.md](docs/09-concurrency.md) | The lost-update race, `FOR UPDATE`, lock ordering, `xmin`, retry policy, indexes, keyset pagination |
 | [08-outbox-inbox.md](docs/08-outbox-inbox.md) | Why dual writes are unsafe, `SKIP LOCKED` claiming, why exactly-once does not exist here |
 | [13-failure-scenarios.md](docs/13-failure-scenarios.md) | Real bugs found while building this, and every designed-for failure mode |
+| [06-api-routes.md](docs/06-api-routes.md) | Every route: auth, validation, status codes, idempotency, error shapes |
 | [16-notifications.md](docs/16-notifications.md) | Notification service: events, preferences, quiet hours, channels, retry, masking |
 | [22-walkthrough-withdrawal-to-notification.md](docs/22-walkthrough-withdrawal-to-notification.md) | **The full cross-service execution path**, stage by stage |
 | [docs/adr/](docs/adr/) | Architecture Decision Records |
-| [docs/STATUS.md](docs/STATUS.md) | What is built, what is not, and how to continue |
+| [api/](api/) | OpenAPI exports, `.http` files, Postman collection, runnable curl walkthrough |
+| [docs/STATUS.md](docs/STATUS.md) | What is built, what is not, known defects, and how to continue |
 
 ---
 
