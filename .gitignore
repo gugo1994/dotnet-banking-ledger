@@ -3,6 +3,8 @@ obj/
 .vs/
 .vscode/
 .claude/
+
+docs/hy/
 *.user
 *.suo
 artifacts/
